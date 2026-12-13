@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 interface InventoryItem {
   id: string;
-  sku: string;
-  name: string;
-  category: string;
-  quantity: number;
-  unit_price: number;
-  status: string;
+  site_name: string;
+  complaint_given_by: string;
+  assigned_by: string;
+  attendants: string;
+  site_visit: string;
+  deployment: string;
   updated_at: string;
 }
 
@@ -25,7 +25,7 @@ interface OrderItem {
 
 interface SyncLog {
   id: number;
-  sheet_type: 'inventory' | 'orders';
+  sheet_type: 'inventory' | 'orders' | 'customers' | 'spares';
   file_name: string;
   event_type: string;
   rows_count: number;
@@ -33,9 +33,31 @@ interface SyncLog {
   synced_at: string;
 }
 
+interface SpareItem {
+  id: string;
+  serial_no: number;
+  spare_name: string;
+  oem_cost: number;
+  local_cost: number;
+  profit: number;
+  yearly_saving: number;
+  updated_at: string;
+}
+
+interface CustomerItem {
+  id: string;
+  serial_no: number;
+  model: string;
+  manufacturing_company: string;
+  quantity: number;
+  site_start_date: string;
+  site_end_date: string;
+  updated_at: string;
+}
+
 function getStatusBadgeClass(status: string): string {
   const s = status.toLowerCase();
-  if (s.includes('in stock') || s.includes('delivered')) return 'badge green';
+  if (s.includes('in stock') || s.includes('delivered') || s.includes('active')) return 'badge green';
   if (s.includes('low') || s.includes('pending') || s.includes('processing')) return 'badge yellow';
   if (s.includes('out')) return 'badge red';
   if (s.includes('shipped')) return 'badge blue';
@@ -43,14 +65,38 @@ function getStatusBadgeClass(status: string): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'inventory' | 'orders'>('inventory');
+  const [activeTab, setActiveTab] = useState<'inventory' | 'orders' | 'customers' | 'spares'>('inventory');
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [orders, setOrders] = useState<OrderItem[]>([]);
+  const [customers, setCustomers] = useState<CustomerItem[]>([]);
+  const [spares, setSpares] = useState<SpareItem[]>([]);
   const [syncLogs, setSyncLogs] = useState<SyncLog[]>([]);
   const [excelDir, setExcelDir] = useState<string>('data/excel');
   const [connected, setConnected] = useState(false);
   const [lastSyncBanner, setLastSyncBanner] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [syncingUrl, setSyncingUrl] = useState(false);
+
+  const handleSaveRemoteUrl = async () => {
+    if (!remoteUrl.trim()) return;
+    setSyncingUrl(true);
+    try {
+      const res = await fetch('/api/sheet-sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sheetType: activeTab, url: remoteUrl.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Sync failed');
+      setLastSyncBanner(`Linked & synced ${activeTab} (${data.rowsCount} rows) — auto-syncing every 15s`);
+      setRemoteUrl('');
+    } catch (err) {
+      setLastSyncBanner(`Error: ${err instanceof Error ? err.message : 'Failed to sync link'}`);
+    } finally {
+      setSyncingUrl(false);
+    }
+  };
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -72,11 +118,15 @@ export default function App() {
           if (msg.type === 'INITIAL_STATE') {
             setInventory(msg.inventory ?? []);
             setOrders(msg.orders ?? []);
+            setCustomers(msg.customers ?? []);
+            setSpares(msg.spares ?? []);
             setSyncLogs(msg.syncLogs ?? []);
             if (msg.excelDir) setExcelDir(msg.excelDir);
           } else if (msg.type === 'SHEET_UPDATED') {
             if (msg.inventory) setInventory(msg.inventory);
             if (msg.orders) setOrders(msg.orders);
+            if (msg.customers) setCustomers(msg.customers);
+            if (msg.spares) setSpares(msg.spares);
             if (msg.syncLogs) setSyncLogs(msg.syncLogs);
             setLastSyncBanner(
               `Auto-synced ${msg.fileName} (${msg.rowsCount} rows) at ${new Date(msg.syncedAt).toLocaleTimeString()}`
@@ -100,10 +150,11 @@ export default function App() {
     if (!q) return inventory;
     return inventory.filter(
       (item) =>
-        item.sku.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        item.status.toLowerCase().includes(q)
+        item.site_name.toLowerCase().includes(q) ||
+        item.complaint_given_by.toLowerCase().includes(q) ||
+        item.assigned_by.toLowerCase().includes(q) ||
+        item.attendants.toLowerCase().includes(q) ||
+        item.deployment.toLowerCase().includes(q)
     );
   }, [inventory, search]);
 
@@ -119,8 +170,36 @@ export default function App() {
     );
   }, [orders, search]);
 
-  const inventoryValue = useMemo(
-    () => inventory.reduce((sum, i) => sum + i.quantity * i.unit_price, 0),
+  const filteredCustomers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return customers;
+    return customers.filter(
+      (c) =>
+        String(c.serial_no).includes(q) ||
+        c.model.toLowerCase().includes(q) ||
+        c.manufacturing_company.toLowerCase().includes(q) ||
+        c.site_start_date.toLowerCase().includes(q) ||
+        c.site_end_date.toLowerCase().includes(q)
+    );
+  }, [customers, search]);
+
+  const filteredSpares = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return spares;
+    return spares.filter(
+      (s) =>
+        String(s.serial_no).includes(q) ||
+        s.spare_name.toLowerCase().includes(q)
+    );
+  }, [spares, search]);
+
+  const totalYearlySaving = useMemo(
+    () => spares.reduce((sum, s) => sum + s.yearly_saving, 0),
+    [spares]
+  );
+
+  const deployedCount = useMemo(
+    () => inventory.filter((i) => i.deployment.toLowerCase().includes('complet')).length,
     [inventory]
   );
 
@@ -147,14 +226,29 @@ export default function App() {
 
       {lastSyncBanner && <div className="banner">{lastSyncBanner}</div>}
 
+      <div className="card" style={{ padding: '12px 16px', marginBottom: 20, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+        <strong style={{ fontSize: '0.88rem' }}>Cloud Link Sync ({activeTab}):</strong>
+        <input
+          className="search-input"
+          style={{ flex: 1, minWidth: 260 }}
+          type="url"
+          placeholder="Paste Google Sheets or OneDrive .xlsx link..."
+          value={remoteUrl}
+          onChange={(e) => setRemoteUrl(e.target.value)}
+        />
+        <button className="tab-btn active" onClick={handleSaveRemoteUrl} disabled={syncingUrl}>
+          {syncingUrl ? 'Syncing...' : 'Save & Sync Link'}
+        </button>
+      </div>
+
       <section className="stats-grid">
         <div className="stat-card">
-          <div className="stat-label">Inventory SKUs</div>
+          <div className="stat-label">Site Complaints</div>
           <div className="stat-value">{inventory.length}</div>
         </div>
         <div className="stat-card">
-          <div className="stat-label">Inventory Value</div>
-          <div className="stat-value">${inventoryValue.toFixed(2)}</div>
+          <div className="stat-label">Deployments Completed</div>
+          <div className="stat-value">{deployedCount}</div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Total Orders</div>
@@ -164,6 +258,10 @@ export default function App() {
           <div className="stat-label">Orders Revenue</div>
           <div className="stat-value">${ordersRevenue.toFixed(2)}</div>
         </div>
+        <div className="stat-card">
+          <div className="stat-label">Yearly Spares Saving</div>
+          <div className="stat-value">${totalYearlySaving.toFixed(2)}</div>
+        </div>
       </section>
 
       <div className="toolbar">
@@ -172,13 +270,25 @@ export default function App() {
             className={`tab-btn ${activeTab === 'inventory' ? 'active' : ''}`}
             onClick={() => setActiveTab('inventory')}
           >
-            Sheet 1: Inventory ({inventory.length})
+            Sheet 1: Site Complaints ({inventory.length})
           </button>
           <button
             className={`tab-btn ${activeTab === 'orders' ? 'active' : ''}`}
             onClick={() => setActiveTab('orders')}
           >
             Sheet 2: Orders ({orders.length})
+          </button>
+          <button
+            className={`tab-btn ${activeTab === 'customers' ? 'active' : ''}`}
+            onClick={() => setActiveTab('customers')}
+          >
+            Sheet 3: Site Equipment ({customers.length})
+          </button>
+          <button
+            className={`tab-btn ${activeTab === 'spares' ? 'active' : ''}`}
+            onClick={() => setActiveTab('spares')}
+          >
+            Sheet 4: Spares &amp; Savings ({spares.length})
           </button>
         </div>
         <input
@@ -196,35 +306,35 @@ export default function App() {
             <table>
               <thead>
                 <tr>
-                  <th>SKU</th>
-                  <th>Name</th>
-                  <th>Category</th>
-                  <th>Quantity</th>
-                  <th>Unit Price</th>
-                  <th>Status</th>
+                  <th>Site Name</th>
+                  <th>Complaint Given By</th>
+                  <th>Assigned By</th>
+                  <th>Attendants</th>
+                  <th>Site Visit</th>
+                  <th>Deployment</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredInventory.map((item) => (
                   <tr key={item.id}>
-                    <td><strong>{item.sku}</strong></td>
-                    <td>{item.name}</td>
-                    <td>{item.category}</td>
-                    <td>{item.quantity}</td>
-                    <td>${item.unit_price.toFixed(2)}</td>
+                    <td><strong>{item.site_name}</strong></td>
+                    <td>{item.complaint_given_by}</td>
+                    <td>{item.assigned_by}</td>
+                    <td>{item.attendants}</td>
+                    <td>{item.site_visit}</td>
                     <td>
-                      <span className={getStatusBadgeClass(item.status)}>{item.status}</span>
+                      <span className={getStatusBadgeClass(item.deployment)}>{item.deployment}</span>
                     </td>
                   </tr>
                 ))}
                 {filteredInventory.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="muted">No inventory items match your search.</td>
+                    <td colSpan={6} className="muted">No site complaints match your search.</td>
                   </tr>
                 )}
               </tbody>
             </table>
-          ) : (
+          ) : activeTab === 'orders' ? (
             <table>
               <thead>
                 <tr>
@@ -254,6 +364,70 @@ export default function App() {
                 {filteredOrders.length === 0 && (
                   <tr>
                     <td colSpan={7} className="muted">No orders match your search.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          ) : activeTab === 'customers' ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Serial No</th>
+                  <th>Model</th>
+                  <th>Manufacturing Company</th>
+                  <th>Quantity</th>
+                  <th>Site Start Date</th>
+                  <th>Site End Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredCustomers.map((c) => (
+                  <tr key={c.id}>
+                    <td><strong>{c.serial_no}</strong></td>
+                    <td>{c.model}</td>
+                    <td>{c.manufacturing_company}</td>
+                    <td>{c.quantity}</td>
+                    <td>{c.site_start_date}</td>
+                    <td>{c.site_end_date}</td>
+                  </tr>
+                ))}
+                {filteredCustomers.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="muted">No records match your search.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Serial No</th>
+                  <th>Spare Name</th>
+                  <th>OEM Cost</th>
+                  <th>Local Cost</th>
+                  <th>Profit (OEM - Local)</th>
+                  <th>Yearly Saving (Profit × 12)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSpares.map((s) => (
+                  <tr key={s.id}>
+                    <td><strong>{s.serial_no}</strong></td>
+                    <td>{s.spare_name}</td>
+                    <td>${s.oem_cost.toFixed(2)}</td>
+                    <td>${s.local_cost.toFixed(2)}</td>
+                    <td>
+                      <span className={s.profit >= 0 ? 'badge green' : 'badge red'}>
+                        ${s.profit.toFixed(2)}
+                      </span>
+                    </td>
+                    <td><strong>${s.yearly_saving.toFixed(2)}</strong></td>
+                  </tr>
+                ))}
+                {filteredSpares.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="muted">No spares match your search.</td>
                   </tr>
                 )}
               </tbody>

@@ -2,8 +2,8 @@ import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
-import { initDatabase, getInventory, getOrders, getSyncLogs } from './db.js';
-import { startExcelWatcher, EXCEL_DIR } from './excelService.js';
+import { initDatabase, getInventory, getOrders, getCustomers, getSpares, getSyncLogs, getSheetSources, upsertSheetSource } from './db.js';
+import { startExcelWatcher, startRemoteUrlPoller, syncFromRemoteUrl, EXCEL_DIR } from './excelService.js';
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -20,7 +20,7 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/info', (_req, res) => {
   res.json({
     excelDir: EXCEL_DIR,
-    sheets: ['inventory.xlsx', 'orders.xlsx'],
+    sheets: ['inventory.xlsx', 'orders.xlsx', 'customers.xlsx', 'spares.xlsx'],
   });
 });
 
@@ -32,8 +32,38 @@ app.get('/api/sheets/orders', (_req, res) => {
   res.json({ items: getOrders() });
 });
 
+app.get('/api/sheets/customers', (_req, res) => {
+  res.json({ items: getCustomers() });
+});
+
+app.get('/api/sheets/spares', (_req, res) => {
+  res.json({ items: getSpares() });
+});
+
 app.get('/api/sync-logs', (_req, res) => {
   res.json({ logs: getSyncLogs(30) });
+});
+
+app.get('/api/sheet-sources', (_req, res) => {
+  res.json({ sources: getSheetSources() });
+});
+
+app.post('/api/sheet-sources', async (req, res) => {
+  const { sheetType, url } = req.body as {
+    sheetType?: 'inventory' | 'orders' | 'customers' | 'spares';
+    url?: string;
+  };
+  if (!sheetType || !url) {
+    res.status(400).json({ error: 'sheetType and url are required' });
+    return;
+  }
+  try {
+    upsertSheetSource(sheetType, url);
+    const result = await syncFromRemoteUrl(sheetType, url, handleSync);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Sync failed' });
+  }
 });
 
 const server = http.createServer(app);
@@ -54,13 +84,25 @@ wss.on('connection', (ws) => {
       type: 'INITIAL_STATE',
       inventory: getInventory(),
       orders: getOrders(),
+      customers: getCustomers(),
+      spares: getSpares(),
       syncLogs: getSyncLogs(30),
       excelDir: EXCEL_DIR,
     })
   );
 });
 
-startExcelWatcher(({ sheetType, fileName, rowsCount, syncedAt }) => {
+const handleSync = ({
+  sheetType,
+  fileName,
+  rowsCount,
+  syncedAt,
+}: {
+  sheetType: 'inventory' | 'orders' | 'customers' | 'spares';
+  fileName: string;
+  rowsCount: number;
+  syncedAt: string;
+}) => {
   broadcast({
     type: 'SHEET_UPDATED',
     sheetType,
@@ -69,9 +111,14 @@ startExcelWatcher(({ sheetType, fileName, rowsCount, syncedAt }) => {
     syncedAt,
     inventory: sheetType === 'inventory' ? getInventory() : undefined,
     orders: sheetType === 'orders' ? getOrders() : undefined,
+    customers: sheetType === 'customers' ? getCustomers() : undefined,
+    spares: sheetType === 'spares' ? getSpares() : undefined,
     syncLogs: getSyncLogs(30),
   });
-});
+};
+
+startExcelWatcher(handleSync);
+startRemoteUrlPoller(handleSync, 15000);
 
 server.listen(PORT, () => {
   console.log(`[Server] Backend listening on http://localhost:${PORT}`);

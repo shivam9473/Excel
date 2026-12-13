@@ -1,23 +1,32 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import * as XLSX from 'xlsx';
+import XLSX from 'xlsx';
 import chokidar from 'chokidar';
 import {
   InventoryItem,
   OrderItem,
+  CustomerItem,
+  SpareItem,
   replaceInventory,
   replaceOrders,
+  replaceCustomers,
+  replaceSpares,
   addSyncLog,
   getInventory,
   getOrders,
+  getCustomers,
+  getSpares,
+  getSheetSources,
 } from './db.js';
 
 export const EXCEL_DIR = path.resolve(process.cwd(), '..', 'data', 'excel');
 export const INVENTORY_FILE = path.join(EXCEL_DIR, 'inventory.xlsx');
 export const ORDERS_FILE = path.join(EXCEL_DIR, 'orders.xlsx');
+export const CUSTOMERS_FILE = path.join(EXCEL_DIR, 'customers.xlsx');
+export const SPARES_FILE = path.join(EXCEL_DIR, 'spares.xlsx');
 
 export type SyncCallback = (payload: {
-  sheetType: 'inventory' | 'orders';
+  sheetType: 'inventory' | 'orders' | 'customers' | 'spares';
   fileName: string;
   rowsCount: number;
   syncedAt: string;
@@ -40,15 +49,14 @@ export function ensureSampleExcelFiles(): void {
 
   if (!fs.existsSync(INVENTORY_FILE)) {
     const sampleInventory = [
-      { SKU: 'SKU-1001', Name: 'Wireless Ergonomic Mouse', Category: 'Peripherals', Quantity: 45, 'Unit Price': 29.99, Status: 'In Stock' },
-      { SKU: 'SKU-1002', Name: 'Mechanical Keyboard RGB', Category: 'Peripherals', Quantity: 18, 'Unit Price': 89.50, Status: 'In Stock' },
-      { SKU: 'SKU-1003', Name: '27-inch 4K IPS Monitor', Category: 'Displays', Quantity: 6, 'Unit Price': 349.00, Status: 'Low Stock' },
-      { SKU: 'SKU-1004', Name: 'USB-C Docking Station', Category: 'Accessories', Quantity: 0, 'Unit Price': 119.00, Status: 'Out of Stock' },
-      { SKU: 'SKU-1005', Name: 'Noise-Canceling Headset', Category: 'Audio', Quantity: 24, 'Unit Price': 149.99, Status: 'In Stock' },
+      { 'Site Name': 'North Plant A', 'Complaint Given By': 'Rajesh Kumar', 'Assigned By': 'Amit Sharma', Attendants: 'Suresh, Vikram', 'Site Visit': '2026-12-10', Deployment: 'Completed' },
+      { 'Site Name': 'South Depot B', 'Complaint Given By': 'Priya Singh', 'Assigned By': 'Amit Sharma', Attendants: 'Manoj, Deepak', 'Site Visit': '2026-12-11', Deployment: 'In Progress' },
+      { 'Site Name': 'East Hub C', 'Complaint Given By': 'Anil Verma', 'Assigned By': 'Neha Gupta', Attendants: 'Rakesh', 'Site Visit': '2026-12-12', Deployment: 'Pending' },
+      { 'Site Name': 'West Terminal D', 'Complaint Given By': 'Karan Patel', 'Assigned By': 'Neha Gupta', Attendants: 'Sanjay, Arjun', 'Site Visit': '2026-12-09', Deployment: 'Completed' },
     ];
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(sampleInventory);
-    XLSX.utils.book_append_sheet(wb, ws, 'Inventory');
+    XLSX.utils.book_append_sheet(wb, ws, 'SiteComplaints');
     XLSX.writeFile(wb, INVENTORY_FILE);
   }
 
@@ -64,10 +72,36 @@ export function ensureSampleExcelFiles(): void {
     XLSX.utils.book_append_sheet(wb, ws, 'Orders');
     XLSX.writeFile(wb, ORDERS_FILE);
   }
+
+  if (!fs.existsSync(CUSTOMERS_FILE)) {
+    const sampleCustomers = [
+      { 'Serial No': 1, Model: 'CAT-320D', 'Manufacturing Company': 'Caterpillar', Quantity: 3, 'Site Start Date': '2026-01-15', 'Site End Date': '2026-12-30' },
+      { 'Serial No': 2, Model: 'PC210-10', 'Manufacturing Company': 'Komatsu', Quantity: 2, 'Site Start Date': '2026-02-01', 'Site End Date': '2026-11-20' },
+      { 'Serial No': 3, Model: 'EX200-5', 'Manufacturing Company': 'Hitachi', Quantity: 5, 'Site Start Date': '2026-03-10', 'Site End Date': '2027-03-09' },
+      { 'Serial No': 4, Model: 'EC210B', 'Manufacturing Company': 'Volvo', Quantity: 4, 'Site Start Date': '2026-04-05', 'Site End Date': '2026-10-15' },
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(sampleCustomers);
+    XLSX.utils.book_append_sheet(wb, ws, 'SiteEquipment');
+    XLSX.writeFile(wb, CUSTOMERS_FILE);
+  }
+
+  if (!fs.existsSync(SPARES_FILE)) {
+    const sampleSpares = [
+      { 'Serial No': 1, 'Spare Name': 'Hydraulic Pump Seal', 'OEM Cost': 1200, 'Local Cost': 780, Profit: 420, 'Yearly Saving': 5040 },
+      { 'Serial No': 2, 'Spare Name': 'Conveyor Belt Roller', 'OEM Cost': 850, 'Local Cost': 520, Profit: 330, 'Yearly Saving': 3960 },
+      { 'Serial No': 3, 'Spare Name': 'Air Filter Assembly', 'OEM Cost': 450, 'Local Cost': 290, Profit: 160, 'Yearly Saving': 1920 },
+      { 'Serial No': 4, 'Spare Name': 'Bearing Kit 6205', 'OEM Cost': 320, 'Local Cost': 195, Profit: 125, 'Yearly Saving': 1500 },
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(sampleSpares);
+    XLSX.utils.book_append_sheet(wb, ws, 'Spares');
+    XLSX.writeFile(wb, SPARES_FILE);
+  }
 }
 
 export function parseAndSyncFile(filePath: string, eventType = 'change'): {
-  sheetType: 'inventory' | 'orders';
+  sheetType: 'inventory' | 'orders' | 'customers' | 'spares';
   rowsCount: number;
   syncedAt: string;
 } | null {
@@ -88,25 +122,14 @@ export function parseAndSyncFile(filePath: string, eventType = 'change'): {
     const prevCount = getInventory().length;
     const items: InventoryItem[] = rawRows.map((raw, idx) => {
       const r = normalizeRow(raw);
-      const sku = String(r.sku ?? `SKU-${idx + 1}`);
-      const qty = Number(r.quantity ?? 0);
-      const status =
-        r.status != null && String(r.status).trim() !== ''
-          ? String(r.status)
-          : qty <= 0
-            ? 'Out of Stock'
-            : qty <= 10
-              ? 'Low Stock'
-              : 'In Stock';
-
       return {
-        id: sku,
-        sku,
-        name: String(r.name ?? 'Unnamed Item'),
-        category: String(r.category ?? 'General'),
-        quantity: Number.isFinite(qty) ? qty : 0,
-        unit_price: Number(r.unit_price ?? 0) || 0,
-        status,
+        id: `SITE-LOG-${idx + 1}`,
+        site_name: String(r.site_name ?? 'N/A'),
+        complaint_given_by: String(r.complaint_given_by ?? 'N/A'),
+        assigned_by: String(r.assigned_by ?? 'N/A'),
+        attendants: String(r.attendants ?? 'N/A'),
+        site_visit: String(r.site_visit ?? ''),
+        deployment: String(r.deployment ?? 'Pending'),
         updated_at: now,
       };
     });
@@ -117,7 +140,7 @@ export function parseAndSyncFile(filePath: string, eventType = 'change'): {
       file_name: fileName,
       event_type: eventType,
       rows_count: items.length,
-      changes_summary: `Synced ${items.length} inventory rows (was ${prevCount})`,
+      changes_summary: `Synced ${items.length} site complaint rows (was ${prevCount})`,
       synced_at: now,
     });
     return { sheetType: 'inventory', rowsCount: items.length, syncedAt: now };
@@ -153,6 +176,68 @@ export function parseAndSyncFile(filePath: string, eventType = 'change'): {
     return { sheetType: 'orders', rowsCount: items.length, syncedAt: now };
   }
 
+  if (lowerName.includes('customer')) {
+    const prevCount = getCustomers().length;
+    const items: CustomerItem[] = rawRows.map((raw, idx) => {
+      const r = normalizeRow(raw);
+      const serialNo = Number(r.serial_no ?? idx + 1) || idx + 1;
+      return {
+        id: `SITE-${serialNo}`,
+        serial_no: serialNo,
+        model: String(r.model ?? 'N/A'),
+        manufacturing_company: String(r.manufacturing_company ?? 'N/A'),
+        quantity: Number(r.quantity ?? 0) || 0,
+        site_start_date: String(r.site_start_date ?? ''),
+        site_end_date: String(r.site_end_date ?? ''),
+        updated_at: now,
+      };
+    });
+
+    replaceCustomers(items);
+    addSyncLog({
+      sheet_type: 'customers',
+      file_name: fileName,
+      event_type: eventType,
+      rows_count: items.length,
+      changes_summary: `Synced ${items.length} site equipment rows (was ${prevCount})`,
+      synced_at: now,
+    });
+    return { sheetType: 'customers', rowsCount: items.length, syncedAt: now };
+  }
+
+  if (lowerName.includes('spare')) {
+    const prevCount = getSpares().length;
+    const items: SpareItem[] = rawRows.map((raw, idx) => {
+      const r = normalizeRow(raw);
+      const serialNo = Number(r.serial_no ?? idx + 1) || idx + 1;
+      const oemCost = Number(r.oem_cost ?? 0) || 0;
+      const localCost = Number(r.local_cost ?? 0) || 0;
+      const profit = Number((oemCost - localCost).toFixed(2));
+      const yearlySaving = Number((profit * 12).toFixed(2));
+      return {
+        id: `SPARE-${serialNo}`,
+        serial_no: serialNo,
+        spare_name: String(r.spare_name ?? 'Unnamed Spare'),
+        oem_cost: oemCost,
+        local_cost: localCost,
+        profit,
+        yearly_saving: yearlySaving,
+        updated_at: now,
+      };
+    });
+
+    replaceSpares(items);
+    addSyncLog({
+      sheet_type: 'spares',
+      file_name: fileName,
+      event_type: eventType,
+      rows_count: items.length,
+      changes_summary: `Synced ${items.length} spare rows (was ${prevCount})`,
+      synced_at: now,
+    });
+    return { sheetType: 'spares', rowsCount: items.length, syncedAt: now };
+  }
+
   return null;
 }
 
@@ -162,11 +247,15 @@ export function startExcelWatcher(onSync: SyncCallback): void {
   // Initial sync on startup
   if (fs.existsSync(INVENTORY_FILE)) parseAndSyncFile(INVENTORY_FILE, 'startup');
   if (fs.existsSync(ORDERS_FILE)) parseAndSyncFile(ORDERS_FILE, 'startup');
+  if (fs.existsSync(CUSTOMERS_FILE)) parseAndSyncFile(CUSTOMERS_FILE, 'startup');
+  if (fs.existsSync(SPARES_FILE)) parseAndSyncFile(SPARES_FILE, 'startup');
 
   const debounceTimers = new Map<string, NodeJS.Timeout>();
 
   const watcher = chokidar.watch(EXCEL_DIR, {
     ignoreInitial: true,
+    usePolling: true,
+    interval: 500,
     awaitWriteFinish: {
       stabilityThreshold: 400,
       pollInterval: 100,
@@ -205,4 +294,62 @@ export function startExcelWatcher(onSync: SyncCallback): void {
   watcher.on('change', (p) => handleEvent('change', p));
 
   console.log(`[ExcelWatcher] Watching ${EXCEL_DIR} for .xlsx changes...`);
+}
+
+export function normalizeSheetUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  const gsheetMatch = trimmed.match(/https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (gsheetMatch && !trimmed.includes('/export')) {
+    return `https://docs.google.com/spreadsheets/d/${gsheetMatch[1]}/export?format=xlsx`;
+  }
+  return trimmed;
+}
+
+const SHEET_FILE_MAP: Record<'inventory' | 'orders' | 'customers' | 'spares', string> = {
+  inventory: INVENTORY_FILE,
+  orders: ORDERS_FILE,
+  customers: CUSTOMERS_FILE,
+  spares: SPARES_FILE,
+};
+
+export async function syncFromRemoteUrl(
+  sheetType: 'inventory' | 'orders' | 'customers' | 'spares',
+  rawUrl: string,
+  onSync: SyncCallback
+): Promise<{ rowsCount: number; syncedAt: string }> {
+  const fetchUrl = normalizeSheetUrl(rawUrl);
+  const res = await fetch(fetchUrl);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${fetchUrl}: HTTP ${res.status}`);
+  }
+  const arrayBuf = await res.arrayBuffer();
+  const targetFile = SHEET_FILE_MAP[sheetType];
+  fs.writeFileSync(targetFile, Buffer.from(arrayBuf));
+
+  const result = parseAndSyncFile(targetFile, 'remote-url');
+  if (!result) {
+    throw new Error(`Could not parse remote Excel file for ${sheetType}`);
+  }
+  onSync({
+    sheetType: result.sheetType,
+    fileName: path.basename(targetFile),
+    rowsCount: result.rowsCount,
+    syncedAt: result.syncedAt,
+  });
+  return { rowsCount: result.rowsCount, syncedAt: result.syncedAt };
+}
+
+export function startRemoteUrlPoller(onSync: SyncCallback, intervalMs = 15000): void {
+  setInterval(async () => {
+    const sources = getSheetSources();
+    for (const src of sources) {
+      if (!src.url) continue;
+      try {
+        await syncFromRemoteUrl(src.sheet_type, src.url, onSync);
+      } catch (err) {
+        console.error(`[RemotePoller] Failed to sync ${src.sheet_type}:`, err);
+      }
+    }
+  }, intervalMs);
+  console.log(`[RemotePoller] Polling configured sheet URLs every ${intervalMs / 1000}s`);
 }
