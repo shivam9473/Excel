@@ -1,0 +1,6 @@
+# Excel Live Sync
+
+> Real-time Excel-to-Website synchronization with SQLite and WebSockets.
+
+- Contact: support@teck4solution.com
+- Location: Lucknow, Uttar Pradesh, India
