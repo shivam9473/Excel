@@ -1,4 +1,6 @@
 import http from 'node:http';
+import path from 'node:path';
+import fs from 'node:fs';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -65,6 +67,14 @@ app.post('/api/sheet-sources', async (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Sync failed' });
   }
 });
+
+const FRONTEND_DIST = path.resolve(process.cwd(), '..', 'frontend', 'dist');
+if (fs.existsSync(FRONTEND_DIST)) {
+  app.use(express.static(FRONTEND_DIST));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(FRONTEND_DIST, 'index.html'));
+  });
+}
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
